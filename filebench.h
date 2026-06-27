@@ -31,6 +31,26 @@
 #define ENABLE_SEQ_PREALLOC	0
 #define FIRST_GAMMA_READ	1
 
+/*
+ * When enabled, full fileset preallocation uses a SpinFS-oriented order:
+ * hot files are the first SPINFS_HOTCOLD_PREALLOC_HOTPCT percent of file
+ * indexes and are spread across SPINFS_HOTCOLD_PREALLOC_HOT_ARCHIVES archive
+ * windows; cold files are preallocated in file-index order.
+ */
+#ifndef ENABLE_SPINFS_HOTCOLD_PREALLOC
+#define ENABLE_SPINFS_HOTCOLD_PREALLOC	0
+#endif
+#ifndef SPINFS_HOTCOLD_PREALLOC_HOTPCT
+#define SPINFS_HOTCOLD_PREALLOC_HOTPCT	10
+#endif
+#ifndef SPINFS_HOTCOLD_PREALLOC_ARCHIVE_BYTES
+#define SPINFS_HOTCOLD_PREALLOC_ARCHIVE_BYTES \
+	(100ULL * 1024ULL * 1024ULL * 1024ULL)
+#endif
+#ifndef SPINFS_HOTCOLD_PREALLOC_HOT_ARCHIVES
+#define SPINFS_HOTCOLD_PREALLOC_HOT_ARCHIVES	3
+#endif
+
 #include "config.h"
 
 #include <stdlib.h>

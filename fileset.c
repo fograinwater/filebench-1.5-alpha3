@@ -68,6 +68,12 @@ static int filecreate_done;
 /* maximum parallel allocation control */
 #define	MAX_PARALLOC_THREADS 32
 
+#if ENABLE_SPINFS_HOTCOLD_PREALLOC
+static uint_t *fileset_spinfs_prealloc_order(fileset_t *fileset);
+static void fileset_shuffle_uint(uint_t *values, uint_t count);
+static int fileset_uint_cmp(const void *a, const void *b);
+#endif
+
 /*
  * returns pointer to file or fileset
  * string, as appropriate
@@ -702,7 +708,8 @@ fileset_pick(fileset_t *fileset, int flags, int tid, int index)
 	}
 
 #if ENABLE_SEQ_PREALLOC
-	if ((flags & FILESET_PICKUNIQUE) && !(flags & FILESET_SEQ_PREALLOC)) {
+	if ((flags & FILESET_PICKUNIQUE) && !(flags & FILESET_PICKBYINDEX) &&
+	    !(flags & FILESET_SEQ_PREALLOC)) {
 		uint64_t  index64;
 		// filebench_log(LOG_INFO, "pick at random [by tt]");
 		/*
@@ -767,7 +774,7 @@ fileset_pick(fileset_t *fileset, int flags, int tid, int index)
 		}
 	}
 #else
-	if (flags & FILESET_PICKUNIQUE) {
+	if ((flags & FILESET_PICKUNIQUE) && !(flags & FILESET_PICKBYINDEX)) {
 		uint64_t  index64;
 
 		/*
@@ -1036,6 +1043,152 @@ fileset_unbusy(filesetentry_t *entry, int update_exist,
 	(void) ipc_mutex_unlock(&fileset->fs_pick_lock);
 }
 
+#if ENABLE_SPINFS_HOTCOLD_PREALLOC
+static uint_t *
+fileset_spinfs_prealloc_order(fileset_t *fileset)
+{
+	uint64_t entries = fileset->fs_constentries;
+	uint64_t hot_count;
+	uint64_t archive_count;
+	uint64_t files_per_archive;
+	uint64_t hot_archives;
+	uint64_t candidate_capacity;
+	uint_t *order = NULL;
+	uint_t *hot_slots = NULL;
+	uint_t *hot_order = NULL;
+	uint64_t i;
+	uint64_t count = 0;
+	uint64_t hot_slot_index = 0;
+	uint64_t hot_order_index = 0;
+	uint64_t next_cold_file = 0;
+
+	if (entries == 0)
+		return (NULL);
+
+	hot_count = (entries * SPINFS_HOTCOLD_PREALLOC_HOTPCT + 99) / 100;
+	if (hot_count > entries)
+		hot_count = entries;
+
+	archive_count = (fileset->fs_bytes +
+	    SPINFS_HOTCOLD_PREALLOC_ARCHIVE_BYTES - 1) /
+	    SPINFS_HOTCOLD_PREALLOC_ARCHIVE_BYTES;
+	if (archive_count == 0)
+		archive_count = 1;
+
+	files_per_archive = (entries + archive_count - 1) / archive_count;
+	if (files_per_archive == 0)
+		files_per_archive = 1;
+
+	hot_archives = SPINFS_HOTCOLD_PREALLOC_HOT_ARCHIVES;
+	if (hot_archives == 0)
+		hot_archives = 1;
+	if (hot_archives > archive_count)
+		hot_archives = archive_count;
+
+	candidate_capacity = hot_archives * files_per_archive;
+	if (candidate_capacity > entries)
+		candidate_capacity = entries;
+
+	if (hot_count > candidate_capacity) {
+		filebench_log(LOG_ERROR,
+		    "SpinFS hot/cold prealloc cannot fit %llu hot files in "
+		    "%llu archive windows",
+		    (u_longlong_t)hot_count, (u_longlong_t)hot_archives);
+		return (NULL);
+	}
+
+	order = malloc(sizeof(uint_t) * entries);
+	hot_slots = malloc(sizeof(uint_t) * candidate_capacity);
+	hot_order = malloc(sizeof(uint_t) * hot_count);
+	if (!order || !hot_slots || (!hot_order && hot_count != 0)) {
+		filebench_log(LOG_ERROR,
+		    "Out of memory building SpinFS hot/cold prealloc order");
+		goto err;
+	}
+
+	for (i = 0; i < hot_archives; i++) {
+		uint64_t archive;
+		uint64_t slot;
+
+		if (hot_archives == 1)
+			archive = 0;
+		else
+			archive = (i * (archive_count - 1)) / (hot_archives - 1);
+
+		for (slot = archive * files_per_archive;
+		    slot < (archive + 1) * files_per_archive &&
+		    slot < entries; slot++)
+			hot_slots[count++] = (uint_t)slot;
+	}
+
+	fileset_shuffle_uint(hot_slots, (uint_t)count);
+	qsort(hot_slots, hot_count, sizeof(uint_t), fileset_uint_cmp);
+
+	for (i = 0; i < hot_count; i++)
+		hot_order[i] = (uint_t)i;
+	fileset_shuffle_uint(hot_order, (uint_t)hot_count);
+
+	for (i = 0; i < entries; i++) {
+		if (hot_slot_index < hot_count &&
+		    hot_slots[hot_slot_index] == i) {
+			order[i] = hot_order[hot_order_index++];
+			hot_slot_index++;
+		} else {
+			order[i] = (uint_t)(hot_count + next_cold_file++);
+		}
+	}
+
+	filebench_log(LOG_INFO,
+	    "SpinFS hot/cold prealloc enabled: %llu hot files, %llu cold "
+	    "files, %llu archive windows",
+	    (u_longlong_t)hot_count,
+	    (u_longlong_t)(entries - hot_count),
+	    (u_longlong_t)hot_archives);
+
+	free(hot_slots);
+	free(hot_order);
+	return (order);
+
+err:
+	if (order)
+		free(order);
+	if (hot_slots)
+		free(hot_slots);
+	if (hot_order)
+		free(hot_order);
+	return (NULL);
+}
+
+static void
+fileset_shuffle_uint(uint_t *values, uint_t count)
+{
+	uint_t i;
+
+	if (!values || count < 2)
+		return;
+
+	for (i = count - 1; i > 0; i--) {
+		uint_t j = (uint_t)(rand() % (i + 1));
+		uint_t tmp = values[i];
+		values[i] = values[j];
+		values[j] = tmp;
+	}
+}
+
+static int
+fileset_uint_cmp(const void *a, const void *b)
+{
+	uint_t va = *(const uint_t *)a;
+	uint_t vb = *(const uint_t *)b;
+
+	if (va < vb)
+		return (-1);
+	if (va > vb)
+		return (1);
+	return (0);
+}
+#endif
+
 /*
  * Given a fileset "fileset", create the associated files as specified in the
  * attributes of the fileset. The fileset is rooted in a directory whose
@@ -1061,6 +1214,10 @@ fileset_create(fileset_t *fileset)
 	int preallocated = 0;
 	int reusing;
 	uint64_t preallocpercent;
+#if ENABLE_SPINFS_HOTCOLD_PREALLOC
+	uint_t *spinfs_order = NULL;
+	uint_t spinfs_pos = 0;
+#endif
 
 	fileset_path = avd_get_str(fileset->fs_path);
 	if (!fileset_path) {
@@ -1137,12 +1294,34 @@ fileset_create(fileset_t *fileset)
 
 	randno = ((RAND_MAX * (100 - preallocpercent)) / 100);
 
+#if ENABLE_SPINFS_HOTCOLD_PREALLOC
+	if (preallocpercent == 100) {
+		spinfs_order = fileset_spinfs_prealloc_order(fileset);
+		if (!spinfs_order && fileset->fs_constentries != 0)
+			return (FILEBENCH_ERROR);
+	}
+#endif
+
 	/* alloc any files, as required */
 	fileset_pickreset(fileset, FILESET_PICKFILE);
-	while ((entry = fileset_pick(fileset,
-	    FILESET_PICKFREE | FILESET_PICKFILE, 0, 0))) {
+	while (1) {
+		int pickflags = FILESET_PICKFREE | FILESET_PICKFILE;
+		int pickindex = 0;
 		pthread_t tid;
 		int newrand;
+
+#if ENABLE_SPINFS_HOTCOLD_PREALLOC
+		if (spinfs_order) {
+			if (spinfs_pos >= fileset->fs_constentries)
+				break;
+			pickflags |= FILESET_PICKBYINDEX;
+			pickindex = spinfs_order[spinfs_pos++];
+		}
+#endif
+
+		entry = fileset_pick(fileset, pickflags, 0, pickindex);
+		if (entry == NULL)
+			break;
 
 		newrand = rand();
 
@@ -1207,6 +1386,11 @@ fileset_create(fileset_t *fileset)
 				return FILEBENCH_ERROR;
 		}
 	}
+
+#if ENABLE_SPINFS_HOTCOLD_PREALLOC
+	if (spinfs_order)
+		free(spinfs_order);
+#endif
 
 	/* alloc any leaf directories, as required */
 	fileset_pickreset(fileset, FILESET_PICKLEAFDIR);

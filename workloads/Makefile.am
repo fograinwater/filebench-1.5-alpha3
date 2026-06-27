@@ -41,6 +41,7 @@ workloads_DATA = compflow_demo.f \
 	singlestreamread.f \
 	singlestreamwritedirect.f \
 	singlestreamwrite.f \
+	spinfs_hotcold.f \
 	tpcso.f \
 	varmail.f \
 	videoserver.f \
