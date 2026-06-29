@@ -28,6 +28,8 @@ static int build_ranges(uint64_t *starts, uint64_t *lens, uint64_t entries,
     uint64_t *range_count);
 static int is_hot(uint64_t index, uint64_t *starts, uint64_t *lens,
     uint64_t range_count);
+static uint64_t next_cold_index(handle_t *h, uint64_t *starts,
+    uint64_t *lens);
 
 void *cvar_alloc_handle(const char *cvar_parameters,
 		void *(*cvar_malloc)(size_t size), void (*cvar_free)(void *cvar_ptr))
@@ -46,7 +48,6 @@ void *cvar_alloc_handle(const char *cvar_parameters,
 	uint64_t range_count = 0;
 	uint64_t cold_count;
 	uint64_t i;
-	uint64_t cold_pos;
 	size_t alloc_size;
 	int ret;
 
@@ -148,8 +149,7 @@ void *cvar_alloc_handle(const char *cvar_parameters,
 		goto out;
 
 	cold_count = params.entries - params.hot_count;
-	alloc_size = sizeof(handle_t) + sizeof(uint64_t) *
-	    ((range_count * 2) + cold_count);
+	alloc_size = sizeof(handle_t) + sizeof(uint64_t) * (range_count * 2);
 
 	state = (handle_t *)cvar_malloc(alloc_size);
 	if (!state) {
@@ -164,12 +164,6 @@ void *cvar_alloc_handle(const char *cvar_parameters,
 	for (i = 0; i < range_count; i++) {
 		state->data[i] = starts[i];
 		state->data[range_count + i] = lens[i];
-	}
-
-	cold_pos = range_count * 2;
-	for (i = 0; i < params.entries; i++) {
-		if (!is_hot(i, starts, lens, range_count))
-			state->data[cold_pos++] = i;
 	}
 
 	mts_seed32(&state->state, (uint32_t)seed);
@@ -199,7 +193,6 @@ int cvar_next_value(void *cvar_handle, double *value)
 	handle_t *h = (handle_t *)cvar_handle;
 	uint64_t *starts;
 	uint64_t *lens;
-	uint64_t *cold;
 	uint64_t index;
 
 	if (!h || !value)
@@ -207,7 +200,6 @@ int cvar_next_value(void *cvar_handle, double *value)
 
 	starts = h->data;
 	lens = h->data + h->range_count;
-	cold = h->data + (h->range_count * 2);
 
 	if (h->hot_count > 0 && (h->cold_count == 0 ||
 	    rand_bounded(&h->state, 10) < 9)) {
@@ -219,10 +211,7 @@ int cvar_next_value(void *cvar_handle, double *value)
 		index = starts[h->current_range] + h->current_offset;
 		h->current_offset++;
 	} else {
-		index = cold[h->cold_next];
-		h->cold_next++;
-		if (h->cold_next >= h->cold_count)
-			h->cold_next = 0;
+		index = next_cold_index(h, starts, lens);
 	}
 
 	*value = (double)index;
@@ -355,6 +344,31 @@ static int is_hot(uint64_t index, uint64_t *starts, uint64_t *lens,
 	for (i = 0; i < range_count; i++) {
 		if (index >= starts[i] && index < starts[i] + lens[i])
 			return 1;
+	}
+
+	return 0;
+}
+
+static uint64_t next_cold_index(handle_t *h, uint64_t *starts,
+    uint64_t *lens)
+{
+	uint64_t scanned = 0;
+
+	while (scanned < h->entries) {
+		uint64_t index = h->cold_candidate;
+
+		h->cold_candidate++;
+		if (h->cold_candidate >= h->entries)
+			h->cold_candidate = 0;
+
+		if (!is_hot(index, starts, lens, h->range_count)) {
+			h->cold_next++;
+			if (h->cold_next >= h->cold_count)
+				h->cold_next = 0;
+			return index;
+		}
+
+		scanned++;
 	}
 
 	return 0;

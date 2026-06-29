@@ -32,6 +32,7 @@ typedef struct handle {
 	uint64_t cold_count;
 	uint64_t range_count;
 	uint64_t cold_next;
+	uint64_t cold_candidate;
 	uint64_t current_range;
 	uint64_t current_offset;
 	uint64_t data[];
