@@ -68,10 +68,14 @@ static int filecreate_done;
 /* maximum parallel allocation control */
 #define	MAX_PARALLOC_THREADS 32
 
-#if ENABLE_SPINFS_HOTCOLD_PREALLOC
+#if ENABLE_SPINFS_HOTCOLD_PREALLOC && !ENABLE_SPINFS_HOTRANGE_PREALLOC
 static uint_t *fileset_spinfs_prealloc_order(fileset_t *fileset);
 static void fileset_shuffle_uint(uint_t *values, uint_t count);
 static int fileset_uint_cmp(const void *a, const void *b);
+#endif
+#if ENABLE_SPINFS_HOTRANGE_PREALLOC
+static int fileset_spinfs_hotrange_prealloc_prepare(fileset_t *fileset);
+static uint64_t fileset_lcg_next(uint64_t *state);
 #endif
 
 /*
@@ -1043,7 +1047,7 @@ fileset_unbusy(filesetentry_t *entry, int update_exist,
 	(void) ipc_mutex_unlock(&fileset->fs_pick_lock);
 }
 
-#if ENABLE_SPINFS_HOTCOLD_PREALLOC
+#if ENABLE_SPINFS_HOTCOLD_PREALLOC && !ENABLE_SPINFS_HOTRANGE_PREALLOC
 static uint_t *
 fileset_spinfs_prealloc_order(fileset_t *fileset)
 {
@@ -1065,7 +1069,7 @@ fileset_spinfs_prealloc_order(fileset_t *fileset)
 	if (entries == 0)
 		return (NULL);
 
-	hot_count = (entries * SPINFS_HOTCOLD_PREALLOC_HOTPCT + 99) / 100;
+	hot_count = (entries * SPINFS_HOTCOLD_PREALLOC_HOTPCT + 999) / 1000;
 	if (hot_count > entries)
 		hot_count = entries;
 
@@ -1189,6 +1193,96 @@ fileset_uint_cmp(const void *a, const void *b)
 }
 #endif
 
+#if ENABLE_SPINFS_HOTRANGE_PREALLOC
+static int
+fileset_spinfs_hotrange_prealloc_prepare(fileset_t *fileset)
+{
+	uint64_t entries = fileset->fs_constentries;
+	uint64_t hot_count;
+	uint64_t min_range = SPINFS_HOTRANGE_PREALLOC_MIN_RANGE;
+	uint64_t max_range = SPINFS_HOTRANGE_PREALLOC_MAX_RANGE;
+	uint64_t remaining;
+	uint64_t cursor = 0;
+	uint64_t ranges = 0;
+	uint64_t seed = SPINFS_HOTRANGE_PREALLOC_SEED;
+
+	if (entries == 0)
+		return (FILEBENCH_OK);
+
+	hot_count = (entries * SPINFS_HOTRANGE_PREALLOC_HOTPCT + 999) / 1000;
+	if (hot_count > entries)
+		hot_count = entries;
+
+	if (min_range == 0)
+		min_range = 1;
+	if (max_range < min_range)
+		max_range = min_range;
+	if (min_range > entries)
+		min_range = entries;
+	if (max_range > entries)
+		max_range = entries;
+
+	if (hot_count > 0 && hot_count < min_range) {
+		filebench_log(LOG_ERROR,
+		    "SpinFS hotrange prealloc hot files (%llu) smaller than "
+		    "minimum range (%llu)",
+		    (u_longlong_t)hot_count, (u_longlong_t)min_range);
+		return (FILEBENCH_ERROR);
+	}
+
+	remaining = hot_count;
+	while (remaining > 0) {
+		uint64_t len;
+		uint64_t gap;
+		uint64_t room;
+		uint64_t max_this;
+
+		if (remaining <= max_range) {
+			len = remaining;
+		} else {
+			max_this = max_range;
+			if (remaining - max_this < min_range)
+				max_this = remaining - min_range;
+			len = min_range + (fileset_lcg_next(&seed) %
+			    (max_this - min_range + 1));
+		}
+
+		room = entries - cursor;
+		if (room < remaining)
+			return (FILEBENCH_ERROR);
+
+		gap = fileset_lcg_next(&seed) % (room - remaining + 1);
+		cursor += gap;
+
+		filebench_log(LOG_INFO,
+		    "SpinFS hotrange prealloc hot range %llu: [%llu, %llu]",
+		    (u_longlong_t)ranges,
+		    (u_longlong_t)cursor,
+		    (u_longlong_t)(cursor + len - 1));
+
+		cursor += len;
+		remaining -= len;
+		ranges++;
+	}
+
+	filebench_log(LOG_INFO,
+	    "SpinFS hotrange prealloc enabled: %llu hot files, %llu cold "
+	    "files, %llu ranges, sequential file-index prealloc order",
+	    (u_longlong_t)hot_count,
+	    (u_longlong_t)(entries - hot_count),
+	    (u_longlong_t)ranges);
+
+	return (FILEBENCH_OK);
+}
+
+static uint64_t
+fileset_lcg_next(uint64_t *state)
+{
+	*state = (*state * 6364136223846793005ULL) + 1442695040888963407ULL;
+	return (*state >> 32) ^ *state;
+}
+#endif
+
 /*
  * Given a fileset "fileset", create the associated files as specified in the
  * attributes of the fileset. The fileset is rooted in a directory whose
@@ -1214,9 +1308,12 @@ fileset_create(fileset_t *fileset)
 	int preallocated = 0;
 	int reusing;
 	uint64_t preallocpercent;
-#if ENABLE_SPINFS_HOTCOLD_PREALLOC
+#if ENABLE_SPINFS_HOTCOLD_PREALLOC && !ENABLE_SPINFS_HOTRANGE_PREALLOC
 	uint_t *spinfs_order = NULL;
 	uint_t spinfs_pos = 0;
+#endif
+#if ENABLE_SPINFS_HOTRANGE_PREALLOC
+	uint_t spinfs_hotrange_pos = 0;
 #endif
 
 	fileset_path = avd_get_str(fileset->fs_path);
@@ -1294,7 +1391,11 @@ fileset_create(fileset_t *fileset)
 
 	randno = ((RAND_MAX * (100 - preallocpercent)) / 100);
 
-#if ENABLE_SPINFS_HOTCOLD_PREALLOC
+#if ENABLE_SPINFS_HOTRANGE_PREALLOC
+	if (preallocpercent == 100 &&
+	    fileset_spinfs_hotrange_prealloc_prepare(fileset) != FILEBENCH_OK)
+		return (FILEBENCH_ERROR);
+#elif ENABLE_SPINFS_HOTCOLD_PREALLOC
 	if (preallocpercent == 100) {
 		spinfs_order = fileset_spinfs_prealloc_order(fileset);
 		if (!spinfs_order && fileset->fs_constentries != 0)
@@ -1310,7 +1411,14 @@ fileset_create(fileset_t *fileset)
 		pthread_t tid;
 		int newrand;
 
-#if ENABLE_SPINFS_HOTCOLD_PREALLOC
+#if ENABLE_SPINFS_HOTRANGE_PREALLOC
+		if (preallocpercent == 100) {
+			if (spinfs_hotrange_pos >= fileset->fs_constentries)
+				break;
+			pickflags |= FILESET_PICKBYINDEX;
+			pickindex = spinfs_hotrange_pos++;
+		}
+#elif ENABLE_SPINFS_HOTCOLD_PREALLOC
 		if (spinfs_order) {
 			if (spinfs_pos >= fileset->fs_constentries)
 				break;
@@ -1387,7 +1495,7 @@ fileset_create(fileset_t *fileset)
 		}
 	}
 
-#if ENABLE_SPINFS_HOTCOLD_PREALLOC
+#if ENABLE_SPINFS_HOTCOLD_PREALLOC && !ENABLE_SPINFS_HOTRANGE_PREALLOC
 	if (spinfs_order)
 		free(spinfs_order);
 #endif

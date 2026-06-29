@@ -8,7 +8,8 @@ lib_LTLIBRARIES = libcvar-erlang.la \
 		  libcvar-uniform.la \
 		  libcvar-weibull.la \
 		  libcvar-gamma.la \
-		  libcvar-hotcold.la
+		  libcvar-hotcold.la \
+		  libcvar-hotrange.la
 
 common_cvar_files = mtwist/mtwist.c mtwist/randistrs.c cvar_tokens.c
 
@@ -21,3 +22,4 @@ libcvar_uniform_la_SOURCES = cvar-uniform.c $(common_cvar_files)
 libcvar_weibull_la_SOURCES = cvar-weibull.c $(common_cvar_files)
 libcvar_gamma_la_SOURCES = cvar-gamma.c $(common_cvar_files)
 libcvar_hotcold_la_SOURCES = cvar-hotcold.c $(common_cvar_files)
+libcvar_hotrange_la_SOURCES = cvar-hotrange.c $(common_cvar_files)

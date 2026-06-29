@@ -149,6 +149,9 @@ libcvar_gamma_la_OBJECTS = $(am_libcvar_gamma_la_OBJECTS)
 libcvar_hotcold_la_LIBADD =
 am_libcvar_hotcold_la_OBJECTS = cvar-hotcold.lo $(am__objects_1)
 libcvar_hotcold_la_OBJECTS = $(am_libcvar_hotcold_la_OBJECTS)
+libcvar_hotrange_la_LIBADD =
+am_libcvar_hotrange_la_OBJECTS = cvar-hotrange.lo $(am__objects_1)
+libcvar_hotrange_la_OBJECTS = $(am_libcvar_hotrange_la_OBJECTS)
 libcvar_lognormal_la_LIBADD =
 am_libcvar_lognormal_la_OBJECTS = cvar-lognormal.lo $(am__objects_1)
 libcvar_lognormal_la_OBJECTS = $(am_libcvar_lognormal_la_OBJECTS)
@@ -200,14 +203,14 @@ am__v_CCLD_0 = @echo "  CCLD    " $@;
 am__v_CCLD_1 = 
 SOURCES = $(libcvar_erlang_la_SOURCES) \
 	$(libcvar_exponential_la_SOURCES) $(libcvar_gamma_la_SOURCES) \
-	$(libcvar_hotcold_la_SOURCES) $(libcvar_lognormal_la_SOURCES) \
-	$(libcvar_normal_la_SOURCES) \
+	$(libcvar_hotcold_la_SOURCES) $(libcvar_hotrange_la_SOURCES) \
+	$(libcvar_lognormal_la_SOURCES) $(libcvar_normal_la_SOURCES) \
 	$(libcvar_triangular_la_SOURCES) $(libcvar_uniform_la_SOURCES) \
 	$(libcvar_weibull_la_SOURCES)
 DIST_SOURCES = $(libcvar_erlang_la_SOURCES) \
 	$(libcvar_exponential_la_SOURCES) $(libcvar_gamma_la_SOURCES) \
-	$(libcvar_hotcold_la_SOURCES) $(libcvar_lognormal_la_SOURCES) \
-	$(libcvar_normal_la_SOURCES) \
+	$(libcvar_hotcold_la_SOURCES) $(libcvar_hotrange_la_SOURCES) \
+	$(libcvar_lognormal_la_SOURCES) $(libcvar_normal_la_SOURCES) \
 	$(libcvar_triangular_la_SOURCES) $(libcvar_uniform_la_SOURCES) \
 	$(libcvar_weibull_la_SOURCES)
 am__can_run_installinfo = \
@@ -367,7 +370,8 @@ lib_LTLIBRARIES = libcvar-erlang.la \
 		  libcvar-uniform.la \
 		  libcvar-weibull.la \
 		  libcvar-gamma.la \
-		  libcvar-hotcold.la
+		  libcvar-hotcold.la \
+		  libcvar-hotrange.la
 
 common_cvar_files = mtwist/mtwist.c mtwist/randistrs.c cvar_tokens.c
 libcvar_erlang_la_SOURCES = cvar-erlang.c $(common_cvar_files)
@@ -379,6 +383,7 @@ libcvar_uniform_la_SOURCES = cvar-uniform.c $(common_cvar_files)
 libcvar_weibull_la_SOURCES = cvar-weibull.c $(common_cvar_files)
 libcvar_gamma_la_SOURCES = cvar-gamma.c $(common_cvar_files)
 libcvar_hotcold_la_SOURCES = cvar-hotcold.c $(common_cvar_files)
+libcvar_hotrange_la_SOURCES = cvar-hotrange.c $(common_cvar_files)
 all: all-am
 
 .SUFFIXES:
@@ -469,6 +474,9 @@ libcvar-gamma.la: $(libcvar_gamma_la_OBJECTS) $(libcvar_gamma_la_DEPENDENCIES) $
 
 libcvar-hotcold.la: $(libcvar_hotcold_la_OBJECTS) $(libcvar_hotcold_la_DEPENDENCIES) $(EXTRA_libcvar_hotcold_la_DEPENDENCIES) 
 	$(AM_V_CCLD)$(LINK) -rpath $(libdir) $(libcvar_hotcold_la_OBJECTS) $(libcvar_hotcold_la_LIBADD) $(LIBS)
+
+libcvar-hotrange.la: $(libcvar_hotrange_la_OBJECTS) $(libcvar_hotrange_la_DEPENDENCIES) $(EXTRA_libcvar_hotrange_la_DEPENDENCIES) 
+	$(AM_V_CCLD)$(LINK) -rpath $(libdir) $(libcvar_hotrange_la_OBJECTS) $(libcvar_hotrange_la_LIBADD) $(LIBS)
 
 libcvar-lognormal.la: $(libcvar_lognormal_la_OBJECTS) $(libcvar_lognormal_la_DEPENDENCIES) $(EXTRA_libcvar_lognormal_la_DEPENDENCIES) 
 	$(AM_V_CCLD)$(LINK) -rpath $(libdir) $(libcvar_lognormal_la_OBJECTS) $(libcvar_lognormal_la_LIBADD) $(LIBS)

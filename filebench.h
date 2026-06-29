@@ -33,22 +33,44 @@
 
 /*
  * When enabled, full fileset preallocation uses a SpinFS-oriented order:
- * hot files are the first SPINFS_HOTCOLD_PREALLOC_HOTPCT percent of file
+ * hot files are the first SPINFS_HOTCOLD_PREALLOC_HOTPCT per-mille of file
  * indexes and are spread across SPINFS_HOTCOLD_PREALLOC_HOT_ARCHIVES archive
- * windows; cold files are preallocated in file-index order.
+ * windows; cold files are preallocated in file-index order. For example,
+ * SPINFS_HOTCOLD_PREALLOC_HOTPCT=25 means 2.5%.
  */
 #ifndef ENABLE_SPINFS_HOTCOLD_PREALLOC
-#define ENABLE_SPINFS_HOTCOLD_PREALLOC	0
+#define ENABLE_SPINFS_HOTCOLD_PREALLOC	1
 #endif
 #ifndef SPINFS_HOTCOLD_PREALLOC_HOTPCT
-#define SPINFS_HOTCOLD_PREALLOC_HOTPCT	10
+#define SPINFS_HOTCOLD_PREALLOC_HOTPCT	100
 #endif
 #ifndef SPINFS_HOTCOLD_PREALLOC_ARCHIVE_BYTES
 #define SPINFS_HOTCOLD_PREALLOC_ARCHIVE_BYTES \
 	(100ULL * 1024ULL * 1024ULL * 1024ULL)
 #endif
 #ifndef SPINFS_HOTCOLD_PREALLOC_HOT_ARCHIVES
-#define SPINFS_HOTCOLD_PREALLOC_HOT_ARCHIVES	3
+#define SPINFS_HOTCOLD_PREALLOC_HOT_ARCHIVES	9
+#endif
+
+/*
+ * Alternative SpinFS preallocation mode for hot ranges. It preserves physical
+ * preallocation order as file-index order, and selects hot files as ranges
+ * inside the whole file-number space. HOTPCT is per-mille; 36 means 3.6%.
+ */
+#ifndef ENABLE_SPINFS_HOTRANGE_PREALLOC
+#define ENABLE_SPINFS_HOTRANGE_PREALLOC	0
+#endif
+#ifndef SPINFS_HOTRANGE_PREALLOC_HOTPCT
+#define SPINFS_HOTRANGE_PREALLOC_HOTPCT	100
+#endif
+#ifndef SPINFS_HOTRANGE_PREALLOC_MIN_RANGE
+#define SPINFS_HOTRANGE_PREALLOC_MIN_RANGE	1024
+#endif
+#ifndef SPINFS_HOTRANGE_PREALLOC_MAX_RANGE
+#define SPINFS_HOTRANGE_PREALLOC_MAX_RANGE	8192
+#endif
+#ifndef SPINFS_HOTRANGE_PREALLOC_SEED
+#define SPINFS_HOTRANGE_PREALLOC_SEED	1
 #endif
 
 #include "config.h"
