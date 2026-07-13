@@ -140,6 +140,8 @@ int flowoplib_iosetup(threadflow_t *threadflow, flowop_t *flowop,
 void flowoplib_flowinit(void);
 void flowop_delete_all(flowop_t **threadlist);
 void flowop_endop(threadflow_t *threadflow, flowop_t *flowop, int64_t bytes);
+void flowop_endop_file(threadflow_t *threadflow, flowop_t *flowop,
+    int64_t bytes, filesetentry_t *file);
 void flowop_beginop(threadflow_t *threadflow, flowop_t *flowop);
 void flowop_destruct_all_flows(threadflow_t *threadflow);
 flowop_t *flowop_new_composite_define(char *name);

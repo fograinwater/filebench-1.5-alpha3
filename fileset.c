@@ -77,6 +77,13 @@ static int fileset_uint_cmp(const void *a, const void *b);
 static int fileset_spinfs_hotrange_prealloc_prepare(fileset_t *fileset);
 static uint64_t fileset_lcg_next(uint64_t *state);
 #endif
+#if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+static int fileset_prealloc_ordermap_load(fileset_t *fileset,
+    const char *fileset_root);
+static int fileset_prealloc_ordermap_save(fileset_t *fileset,
+    const char *fileset_root);
+static int fileset_prealloc_ordermap_alloc(fileset_t *fileset);
+#endif
 
 /*
  * returns pointer to file or fileset
@@ -1047,6 +1054,146 @@ fileset_unbusy(filesetentry_t *entry, int update_exist,
 	(void) ipc_mutex_unlock(&fileset->fs_pick_lock);
 }
 
+#if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+#define FILESET_PREALLOC_ORDERMAP_FILE ".filebench-prealloc-ordermap"
+#define FILESET_PREALLOC_ORDERMAP_MAGIC 0x46424f52444d4150ULL
+#define FILESET_PREALLOC_ORDERMAP_VERSION 1ULL
+
+struct fileset_prealloc_ordermap_header {
+	uint64_t magic;
+	uint64_t version;
+	uint64_t entries;
+	uint64_t filesize;
+};
+
+static int
+fileset_prealloc_ordermap_path(const char *fileset_root, char *path,
+    size_t path_size)
+{
+	int ret;
+
+	ret = snprintf(path, path_size, "%s/%s", fileset_root,
+	    FILESET_PREALLOC_ORDERMAP_FILE);
+	if (ret < 0 || (size_t)ret >= path_size)
+		return (FILEBENCH_ERROR);
+
+	return (FILEBENCH_OK);
+}
+
+static int
+fileset_prealloc_ordermap_alloc(fileset_t *fileset)
+{
+	uint_t i;
+
+	if (fileset->fs_prealloc_ordermap)
+		return (FILEBENCH_OK);
+
+	if (fileset->fs_constentries <= 0)
+		return (FILEBENCH_ERROR);
+
+	fileset->fs_prealloc_ordermap =
+	    malloc(fileset->fs_constentries * sizeof(uint64_t));
+	if (!fileset->fs_prealloc_ordermap) {
+		filebench_log(LOG_ERROR, "Could not allocate prealloc order map");
+		return (FILEBENCH_ERROR);
+	}
+
+	for (i = 0; i < fileset->fs_constentries; i++)
+		fileset->fs_prealloc_ordermap[i] = UINT64_MAX;
+
+	return (FILEBENCH_OK);
+}
+
+static int
+fileset_prealloc_ordermap_load(fileset_t *fileset, const char *fileset_root)
+{
+	char path[MAXPATHLEN];
+	FILE *fp;
+	struct fileset_prealloc_ordermap_header hdr;
+	size_t entries;
+
+	if (fileset_prealloc_ordermap_path(fileset_root, path, sizeof(path)) !=
+	    FILEBENCH_OK)
+		return (FILEBENCH_NORSC);
+
+	fp = fopen(path, "rb");
+	if (!fp)
+		return (FILEBENCH_NORSC);
+
+	if (fread(&hdr, sizeof(hdr), 1, fp) != 1)
+		goto invalid;
+
+	if (hdr.magic != FILESET_PREALLOC_ORDERMAP_MAGIC ||
+	    hdr.version != FILESET_PREALLOC_ORDERMAP_VERSION ||
+	    hdr.entries != (uint64_t)fileset->fs_constentries ||
+	    hdr.filesize != (uint64_t)avd_get_int(fileset->fs_size))
+		goto invalid;
+
+	if (fileset_prealloc_ordermap_alloc(fileset) != FILEBENCH_OK)
+		goto invalid;
+
+	entries = (size_t)fileset->fs_constentries;
+	if (fread(fileset->fs_prealloc_ordermap, sizeof(uint64_t), entries, fp) !=
+	    entries)
+		goto invalid;
+
+	fclose(fp);
+	filebench_log(LOG_INFO, "Loaded prealloc order map %s", path);
+	return (FILEBENCH_OK);
+
+invalid:
+	fclose(fp);
+	if (fileset->fs_prealloc_ordermap) {
+		free(fileset->fs_prealloc_ordermap);
+		fileset->fs_prealloc_ordermap = NULL;
+	}
+	filebench_log(LOG_INFO, "Ignoring invalid prealloc order map %s", path);
+	return (FILEBENCH_NORSC);
+}
+
+static int
+fileset_prealloc_ordermap_save(fileset_t *fileset, const char *fileset_root)
+{
+	char path[MAXPATHLEN];
+	FILE *fp;
+	struct fileset_prealloc_ordermap_header hdr;
+	size_t entries;
+
+	if (!fileset->fs_prealloc_ordermap)
+		return (FILEBENCH_OK);
+
+	if (fileset_prealloc_ordermap_path(fileset_root, path, sizeof(path)) !=
+	    FILEBENCH_OK)
+		return (FILEBENCH_ERROR);
+
+	fp = fopen(path, "wb");
+	if (!fp) {
+		filebench_log(LOG_ERROR, "Could not create prealloc order map %s: %s",
+		    path, strerror(errno));
+		return (FILEBENCH_ERROR);
+	}
+
+	hdr.magic = FILESET_PREALLOC_ORDERMAP_MAGIC;
+	hdr.version = FILESET_PREALLOC_ORDERMAP_VERSION;
+	hdr.entries = (uint64_t)fileset->fs_constentries;
+	hdr.filesize = (uint64_t)avd_get_int(fileset->fs_size);
+	entries = (size_t)fileset->fs_constentries;
+
+	if (fwrite(&hdr, sizeof(hdr), 1, fp) != 1 ||
+	    fwrite(fileset->fs_prealloc_ordermap, sizeof(uint64_t), entries, fp) !=
+	    entries) {
+		fclose(fp);
+		filebench_log(LOG_ERROR, "Could not write prealloc order map %s: %s",
+		    path, strerror(errno));
+		return (FILEBENCH_ERROR);
+	}
+
+	fclose(fp);
+	filebench_log(LOG_INFO, "Saved prealloc order map %s", path);
+	return (FILEBENCH_OK);
+}
+#endif
+
 #if ENABLE_SPINFS_HOTCOLD_PREALLOC && !ENABLE_SPINFS_HOTRANGE_PREALLOC
 static uint_t *
 fileset_spinfs_prealloc_order(fileset_t *fileset)
@@ -1315,6 +1462,9 @@ fileset_create(fileset_t *fileset)
 #if ENABLE_SPINFS_HOTRANGE_PREALLOC
 	uint_t spinfs_hotrange_pos = 0;
 #endif
+#if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+	int ordermap_loaded = 0;
+#endif
 
 	fileset_path = avd_get_str(fileset->fs_path);
 	if (!fileset_path) {
@@ -1376,6 +1526,11 @@ fileset_create(fileset_t *fileset)
 			return (FILEBENCH_ERROR);
 	}
 
+#if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+	if (fileset_prealloc_ordermap_load(fileset, path) == FILEBENCH_OK)
+		ordermap_loaded = 1;
+#endif
+
 	start = gethrtime();
 
 	filebench_log(LOG_INFO,
@@ -1401,6 +1556,12 @@ fileset_create(fileset_t *fileset)
 		if (!spinfs_order && fileset->fs_constentries != 0)
 			return (FILEBENCH_ERROR);
 	}
+	#endif
+
+#if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+	if (!ordermap_loaded && fileset->fs_constentries > 0 &&
+	    fileset_prealloc_ordermap_alloc(fileset) != FILEBENCH_OK)
+		return (FILEBENCH_ERROR);
 #endif
 
 	/* alloc any files, as required */
@@ -1440,6 +1601,13 @@ fileset_create(fileset_t *fileset)
 		}
 
 		preallocated++;
+#if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+		if (fileset->fs_prealloc_ordermap &&
+		    !ordermap_loaded &&
+		    entry->fse_index < fileset->fs_constentries)
+			fileset->fs_prealloc_ordermap[entry->fse_index] =
+			    preallocated - 1;
+#endif
 
 		if (reusing)
 			entry->fse_flags |= FSE_REUSING;
@@ -1498,6 +1666,12 @@ fileset_create(fileset_t *fileset)
 #if ENABLE_SPINFS_HOTCOLD_PREALLOC && !ENABLE_SPINFS_HOTRANGE_PREALLOC
 	if (spinfs_order)
 		free(spinfs_order);
+#endif
+
+#if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+	if (!ordermap_loaded &&
+	    fileset_prealloc_ordermap_save(fileset, path) != FILEBENCH_OK)
+		return (FILEBENCH_ERROR);
 #endif
 
 	/* alloc any leaf directories, as required */
@@ -1589,6 +1763,13 @@ fileset_delete_fileset(fileset_t *fileset)
 			break;
 		}
 	}
+
+#if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+	if (fileset->fs_prealloc_ordermap) {
+		free(fileset->fs_prealloc_ordermap);
+		fileset->fs_prealloc_ordermap = NULL;
+	}
+#endif
 
 	ipc_free(FILEBENCH_FILESET, (void *)fileset);
 }

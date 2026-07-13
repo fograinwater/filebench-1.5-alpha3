@@ -74,6 +74,8 @@
 
 static void flowoplib_destruct_noop(flowop_t *flowop);
 static int flowoplib_fdnum(threadflow_t *threadflow, flowop_t *flowop);
+static filesetentry_t *flowoplib_fdesc_entry(threadflow_t *threadflow,
+    fb_fdesc_t *fdesc);
 static int flowoplib_print(threadflow_t *threadflow, flowop_t *flowop);
 static int flowoplib_write(threadflow_t *threadflow, flowop_t *flowop);
 static int flowoplib_read(threadflow_t *threadflow, flowop_t *flowop);
@@ -341,6 +343,19 @@ retfd:
 	return fd;
 }
 
+static filesetentry_t *
+flowoplib_fdesc_entry(threadflow_t *threadflow, fb_fdesc_t *fdesc)
+{
+	int fd;
+
+	for (fd = 0; fd <= THREADFLOW_MAXFD; fd++) {
+		if (&threadflow->tf_fd[fd] == fdesc)
+			return (threadflow->tf_fse[fd]);
+	}
+
+	return (NULL);
+}
+
 /*
  * Determines the file descriptor to use, and attempts to open
  * the file if it is not already open. Also determines the wss
@@ -516,6 +531,7 @@ flowoplib_read(threadflow_t *threadflow, flowop_t *flowop)
 	fbint_t wss;
 	fbint_t iosize;
 	fb_fdesc_t *fdesc;
+	filesetentry_t *file;
 	int ret;
 
 	iosize = avd_get_int(flowop->fo_iosize);
@@ -523,6 +539,7 @@ flowoplib_read(threadflow_t *threadflow, flowop_t *flowop)
 	if ((ret = flowoplib_iosetup(threadflow, flowop, &wss, &iobuf,
 	    &fdesc, iosize)) != FILEBENCH_OK)
 		return (ret);
+	file = flowoplib_fdesc_entry(threadflow, fdesc);
 
 	if (avd_get_bool(flowop->fo_random)) {
 		uint64_t fileoffset;
@@ -549,7 +566,7 @@ flowoplib_read(threadflow_t *threadflow, flowop_t *flowop)
 			flowop_endop(threadflow, flowop, 0);
 			return (FILEBENCH_ERROR);
 		}
-		(void) flowop_endop(threadflow, flowop, ret);
+			(void) flowop_endop_file(threadflow, flowop, ret, file);
 
 		if ((ret == 0))
 			(void) FB_LSEEK(fdesc, 0, SEEK_SET);
@@ -565,7 +582,7 @@ flowoplib_read(threadflow_t *threadflow, flowop_t *flowop)
 			(void) flowop_endop(threadflow, flowop, 0);
 			return (FILEBENCH_ERROR);
 		}
-		(void) flowop_endop(threadflow, flowop, ret);
+			(void) flowop_endop_file(threadflow, flowop, ret, file);
 
 		if ((ret == 0))
 			(void) FB_LSEEK(fdesc, 0, SEEK_SET);
@@ -1591,7 +1608,7 @@ flowoplib_openfile_common(threadflow_t *threadflow, flowop_t *flowop, int fd)
 	flowop_beginop(threadflow, flowop);
 	err = fileset_openfile(&threadflow->tf_fd[fd], flowop->fo_fileset,
 	    file, openflag, 0666, flowoplib_fileattrs(flowop));
-	flowop_endop(threadflow, flowop, 0);
+	flowop_endop_file(threadflow, flowop, 0, file);
 
 	if (err == FILEBENCH_ERROR) {
 		filebench_log(LOG_ERROR, "flowop %s failed to open file %s",

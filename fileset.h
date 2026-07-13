@@ -146,6 +146,9 @@ typedef struct fileset {
 	uint_t		fs_leafdir_nerotor;	/* Ptr to next non-existing */
 	int		*fs_filehistop;		/* Ptr to access histogram */
 	pthread_mutex_t	fs_histo_lock;	/* lock for incr of histo */
+#if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+	uint64_t	*fs_prealloc_ordermap;	/* file index -> prealloc order */
+#endif
 } fileset_t;
 
 int fileset_createsets();

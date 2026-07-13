@@ -31,6 +31,10 @@
 #define ENABLE_SEQ_PREALLOC	0
 #define FIRST_GAMMA_READ	1
 
+#ifndef ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+#define ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL 1
+#endif
+
 /*
  * When enabled, full fileset preallocation uses a SpinFS-oriented order:
  * hot files are the first SPINFS_HOTCOLD_PREALLOC_HOTPCT per-mille of file
@@ -39,7 +43,7 @@
  * SPINFS_HOTCOLD_PREALLOC_HOTPCT=25 means 2.5%.
  */
 #ifndef ENABLE_SPINFS_HOTCOLD_PREALLOC
-#define ENABLE_SPINFS_HOTCOLD_PREALLOC	1
+#define ENABLE_SPINFS_HOTCOLD_PREALLOC	0
 #endif
 #ifndef SPINFS_HOTCOLD_PREALLOC_HOTPCT
 #define SPINFS_HOTCOLD_PREALLOC_HOTPCT	100
@@ -216,6 +220,24 @@ static inline int sigignore(int sig) {
 #define	KB (1024LL)
 #define	MB (KB * KB)
 #define	GB (KB * MB)
+
+#if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+#ifndef read_archived_file_time
+#define read_archived_file_time (~0ULL)
+#endif
+#ifndef first_delay
+#define first_delay 0ULL
+#endif
+#ifndef SPINFS_ARCHIVE_BYTES
+#define SPINFS_ARCHIVE_BYTES (100ULL * 1024ULL * 1024ULL * 1024ULL)
+#endif
+#ifndef SPINFS_ARCHIVE_READ_BANDWIDTH
+#define SPINFS_ARCHIVE_READ_BANDWIDTH (300ULL * 1024ULL * 1024ULL)
+#endif
+#ifndef SPINFS_ARCHIVE_LATENCY_JITTER_0_01MS
+#define SPINFS_ARCHIVE_LATENCY_JITTER_0_01MS 50000ULL
+#endif
+#endif
 
 #define	KB_FLOAT ((double)1024.0)
 #define	MB_FLOAT (KB_FLOAT * KB_FLOAT)

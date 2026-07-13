@@ -160,6 +160,44 @@ flowop_populate_distribution(flowop_t *flowop,  unsigned long long ll_delay)
 	flowop->fo_stats.fs_distribution[i]++;
 }
 
+#if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+static unsigned long long
+flowop_archived_file_latency(filesetentry_t *file)
+{
+	fileset_t *fileset;
+	uint64_t prealloc_order;
+	uint64_t archive_offset;
+	uint64_t seconds;
+	uint64_t remainder;
+	uint64_t jitter_0_01ms;
+
+	if (!file || !file->fse_fileset)
+		return (ULLONG_MAX);
+
+	fileset = file->fse_fileset;
+	if (!fileset->fs_prealloc_ordermap ||
+	    file->fse_index >= fileset->fs_constentries)
+		return (ULLONG_MAX);
+
+	prealloc_order = fileset->fs_prealloc_ordermap[file->fse_index];
+	if (prealloc_order == UINT64_MAX)
+		return (ULLONG_MAX);
+
+	archive_offset = (prealloc_order * (uint64_t)file->fse_size) %
+	    SPINFS_ARCHIVE_BYTES;
+	seconds = archive_offset / SPINFS_ARCHIVE_READ_BANDWIDTH;
+	remainder = archive_offset % SPINFS_ARCHIVE_READ_BANDWIDTH;
+	fb_random64(&jitter_0_01ms,
+	    SPINFS_ARCHIVE_LATENCY_JITTER_0_01MS + 1, 0, NULL);
+	if (jitter_0_01ms > SPINFS_ARCHIVE_LATENCY_JITTER_0_01MS)
+		jitter_0_01ms = SPINFS_ARCHIVE_LATENCY_JITTER_0_01MS;
+
+	return (seconds * 1000000000ULL) +
+	    ((remainder * 1000000000ULL) / SPINFS_ARCHIVE_READ_BANDWIDTH) +
+	    first_delay + (jitter_0_01ms * 10000ULL);
+}
+#endif
+
 /*
  * Updates flowop's latency statistics, using saved start
  * time and current high resolution time. Updates flowop's
@@ -170,9 +208,30 @@ flowop_populate_distribution(flowop_t *flowop,  unsigned long long ll_delay)
 void
 flowop_endop(threadflow_t *threadflow, flowop_t *flowop, int64_t bytes)
 {
+	flowop_endop_file(threadflow, flowop, bytes, NULL);
+}
+
+void
+flowop_endop_file(threadflow_t *threadflow, flowop_t *flowop, int64_t bytes,
+    filesetentry_t *file)
+{
 	unsigned long long ll_delay;
+#if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+	unsigned long long archived_delay;
+	unsigned long long archived_threshold;
+#endif
 
 	ll_delay = (gethrtime() - threadflow->tf_stime);
+#if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+	archived_threshold = read_archived_file_time + first_delay;
+	if (archived_threshold < read_archived_file_time)
+		archived_threshold = ULLONG_MAX;
+	if ((flowop->fo_attrs & FLOW_ATTR_READ) && ll_delay > archived_threshold) {
+		archived_delay = flowop_archived_file_latency(file);
+		if (archived_delay != ULLONG_MAX)
+			ll_delay = archived_delay;
+	}
+#endif
 
 	/* setting minimum and maximum latencies for this flowop */
 	if (!flowop->fo_stats.fs_minlat || ll_delay < flowop->fo_stats.fs_minlat)
