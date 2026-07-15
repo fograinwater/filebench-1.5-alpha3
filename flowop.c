@@ -34,6 +34,28 @@
 #include "stats.h"
 #include "ioprio.h"
 
+#if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+#define FLOWOP_PREALLOC_ORDERMAP_FILE ".filebench-prealloc-ordermap"
+#define FLOWOP_PREALLOC_ORDERMAP_MAGIC 0x46424f52444d4150ULL
+#define FLOWOP_PREALLOC_ORDERMAP_VERSION 1ULL
+
+struct flowop_prealloc_ordermap_header {
+	uint64_t magic;
+	uint64_t version;
+	uint64_t entries;
+	uint64_t filesize;
+};
+
+struct flowop_prealloc_ordermap_cache {
+	fileset_t *fileset;
+	uint64_t *map;
+	struct flowop_prealloc_ordermap_cache *next;
+};
+
+static pthread_mutex_t flowop_prealloc_ordermap_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct flowop_prealloc_ordermap_cache *flowop_prealloc_ordermap_caches;
+#endif
+
 static flowop_t *flowop_define_common(threadflow_t *threadflow, char *name,
     flowop_t *inherit, flowop_t **flowoplist_hdp, int instance, int type);
 static int flowop_composite(threadflow_t *threadflow, flowop_t *flowop);
@@ -161,10 +183,85 @@ flowop_populate_distribution(flowop_t *flowop,  unsigned long long ll_delay)
 }
 
 #if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
+static uint64_t *
+flowop_prealloc_ordermap_load(fileset_t *fileset)
+{
+	struct flowop_prealloc_ordermap_cache *cache;
+	struct flowop_prealloc_ordermap_header hdr;
+	char path[MAXPATHLEN];
+	char *fileset_path;
+	char *fileset_name;
+	uint64_t *map;
+	size_t entries;
+	FILE *fp;
+
+	pthread_mutex_lock(&flowop_prealloc_ordermap_lock);
+	for (cache = flowop_prealloc_ordermap_caches; cache; cache = cache->next) {
+		if (cache->fileset == fileset) {
+			map = cache->map;
+			pthread_mutex_unlock(&flowop_prealloc_ordermap_lock);
+			return (map);
+		}
+	}
+	pthread_mutex_unlock(&flowop_prealloc_ordermap_lock);
+
+	fileset_path = avd_get_str(fileset->fs_path);
+	fileset_name = avd_get_str(fileset->fs_name);
+	if (!fileset_path || !fileset_name || fileset->fs_constentries <= 0)
+		return (NULL);
+
+	if (snprintf(path, sizeof(path), "%s/%s/%s", fileset_path,
+	    fileset_name, FLOWOP_PREALLOC_ORDERMAP_FILE) >= (int)sizeof(path))
+		return (NULL);
+
+	fp = fopen(path, "rb");
+	if (!fp)
+		return (NULL);
+
+	if (fread(&hdr, sizeof(hdr), 1, fp) != 1 ||
+	    hdr.magic != FLOWOP_PREALLOC_ORDERMAP_MAGIC ||
+	    hdr.version != FLOWOP_PREALLOC_ORDERMAP_VERSION ||
+	    hdr.entries != (uint64_t)fileset->fs_constentries ||
+	    hdr.filesize != (uint64_t)avd_get_int(fileset->fs_size)) {
+		fclose(fp);
+		return (NULL);
+	}
+
+	entries = (size_t)fileset->fs_constentries;
+	map = malloc(entries * sizeof(uint64_t));
+	if (!map) {
+		fclose(fp);
+		return (NULL);
+	}
+
+	if (fread(map, sizeof(uint64_t), entries, fp) != entries) {
+		fclose(fp);
+		free(map);
+		return (NULL);
+	}
+	fclose(fp);
+
+	cache = malloc(sizeof(*cache));
+	if (!cache) {
+		free(map);
+		return (NULL);
+	}
+	cache->fileset = fileset;
+	cache->map = map;
+
+	pthread_mutex_lock(&flowop_prealloc_ordermap_lock);
+	cache->next = flowop_prealloc_ordermap_caches;
+	flowop_prealloc_ordermap_caches = cache;
+	pthread_mutex_unlock(&flowop_prealloc_ordermap_lock);
+
+	return (map);
+}
+
 static unsigned long long
 flowop_archived_file_latency(filesetentry_t *file)
 {
 	fileset_t *fileset;
+	uint64_t *ordermap;
 	uint64_t prealloc_order;
 	uint64_t archive_offset;
 	uint64_t seconds;
@@ -175,11 +272,14 @@ flowop_archived_file_latency(filesetentry_t *file)
 		return (ULLONG_MAX);
 
 	fileset = file->fse_fileset;
-	if (!fileset->fs_prealloc_ordermap ||
-	    file->fse_index >= fileset->fs_constentries)
+	if (file->fse_index >= fileset->fs_constentries)
 		return (ULLONG_MAX);
 
-	prealloc_order = fileset->fs_prealloc_ordermap[file->fse_index];
+	ordermap = flowop_prealloc_ordermap_load(fileset);
+	if (!ordermap)
+		return (ULLONG_MAX);
+
+	prealloc_order = ordermap[file->fse_index];
 	if (prealloc_order == UINT64_MAX)
 		return (ULLONG_MAX);
 

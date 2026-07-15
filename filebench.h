@@ -29,7 +29,7 @@
 #define	_FB_FILEBENCH_H
 
 #define ENABLE_SEQ_PREALLOC	0
-#define FIRST_GAMMA_READ	1
+#define FIRST_GAMMA_READ 0
 
 #ifndef ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
 #define ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL 1
@@ -223,10 +223,10 @@ static inline int sigignore(int sig) {
 
 #if ENABLE_SPINFS_ARCHIVE_LATENCY_MODEL
 #ifndef read_archived_file_time
-#define read_archived_file_time (~0ULL)
+#define read_archived_file_time (340000000000ULL)
 #endif
 #ifndef first_delay
-#define first_delay 0ULL
+#define first_delay 20000000000ULL
 #endif
 #ifndef SPINFS_ARCHIVE_BYTES
 #define SPINFS_ARCHIVE_BYTES (100ULL * 1024ULL * 1024ULL * 1024ULL)
