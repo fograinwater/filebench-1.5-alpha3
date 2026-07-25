@@ -8,6 +8,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <math.h>
 
 #include "cvar.h"
@@ -21,6 +22,7 @@ static char usage[USAGE_LEN + 1];
 
 #define MEAN	"mean"
 #define GAMMA	"gamma"
+#define SEED	"seed"
 
 #define MEAN_DEFAULT	4096.0
 #define GAMMA_DEFAULT 1.5
@@ -29,6 +31,8 @@ typedef struct handle {
 	double mean;
 	double scaledmean;
 	double gamma;
+	int seeded;
+	unsigned short xi[3];
 } handle_t;
 
 /******* Part from the original FB distribution ****************/
@@ -116,6 +120,24 @@ default_src(unsigned short *xi)
 	return (drand48());
 }
 
+static double
+seeded_src(unsigned short *xi)
+{
+	return (erand48(xi));
+}
+
+static void
+cvar_gamma_set_seed(unsigned short xi[3], uint64_t seed)
+{
+	uint32_t seed32;
+
+	seed ^= seed >> 32;
+	seed32 = (uint32_t)seed;
+	xi[0] = 0x330e;
+	xi[1] = (unsigned short)(seed32 & 0xffff);
+	xi[2] = (unsigned short)((seed32 >> 16) & 0xffff);
+}
+
 /*
  * Sample the gamma distributed random variable with gamma 'a' and
  * result mulitplier 'b', which is usually mean/gamma. Uses the default
@@ -157,6 +179,7 @@ void *cvar_alloc_handle(const char *cvar_parameters,
 	int ret = 0;
 
 	cvar_trace("entry");
+	handle.seeded = 0;
 
 	/* Tokenize parameters supplied by filebench. */
 	list_head = NULL;
@@ -190,6 +213,13 @@ void *cvar_alloc_handle(const char *cvar_parameters,
 	handle.scaledmean = handle.mean / handle.gamma;
 
 	cvar_trace("mean = %lf, gamma = %lf", handle.mean, handle.gamma);
+
+	t = find_token(list_head, SEED);
+	if (t && t->value) {
+		t->used = 1;
+		handle.seeded = 1;
+		cvar_gamma_set_seed(handle.xi, strtoull(t->value, NULL, 0));
+	}
 
 	t = unused_tokens(list_head);
 	if (t) {
@@ -235,7 +265,11 @@ int cvar_next_value(void *cvar_handle, double *value)
 		return -1;
 	}
 
-	*value = gamma_dist_knuth(h->gamma, h->scaledmean);
+	if (h->seeded)
+		*value = gamma_dist_knuth_src(h->gamma, h->scaledmean,
+		    seeded_src, h->xi);
+	else
+		*value = gamma_dist_knuth(h->gamma, h->scaledmean);
 
 	return 0;
 }
@@ -263,16 +297,20 @@ const char *cvar_usage()
 			"\t%s\t\t%.1f\n", MEAN, MEAN_DEFAULT);
 	offset += snprintf(usage + offset, USAGE_LEN - offset,
 			"\t%s\t\t%.1f\n", GAMMA, GAMMA_DEFAULT);
+	offset += snprintf(usage + offset, USAGE_LEN - offset,
+			"\t%s\t\t%s\n", SEED, "unset");
 
 	offset += snprintf(usage + offset, USAGE_LEN - offset,
 			"Use '%c' to delimit parameters and '%c' to delimit key-value "
 			"pairs.\n", DEFAULT_PARAMETER_DELIMITER,
 			DEFAULT_KEY_VALUE_DELIMITER);
 	offset += snprintf(usage + offset, USAGE_LEN - offset,
-			"Example: '%s%c%.1f%c%s%c%.1f'",
+			"Example: '%s%c%.1f%c%s%c%.1f%c%s%c1'",
 			MEAN, DEFAULT_KEY_VALUE_DELIMITER, MEAN_DEFAULT,
 			DEFAULT_PARAMETER_DELIMITER,
-			GAMMA, DEFAULT_KEY_VALUE_DELIMITER, GAMMA_DEFAULT);
+			GAMMA, DEFAULT_KEY_VALUE_DELIMITER, GAMMA_DEFAULT,
+			DEFAULT_PARAMETER_DELIMITER,
+			SEED, DEFAULT_KEY_VALUE_DELIMITER);
 
 	return usage;
 }
